@@ -14,11 +14,12 @@ jobs:
       STARSHIP_VERSION: v1.28.0
       STARSHIP_ARCHIVE: starship-x86_64-unknown-linux-gnu.tar.gz
       STARSHIP_SHA256: 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136
-      REPRO_DIR: ${{ runner.temp }}/starship-git-status-reproduction
     steps:
       - name: Install Starship v1.28.0 and verify checksum
+        shell: bash
         run: |
           set -euo pipefail
+          REPRO_DIR="$RUNNER_TEMP/starship-git-status-reproduction"
           mkdir --parents "$REPRO_DIR/bin" "$REPRO_DIR/home" "$REPRO_DIR/runtime" "$REPRO_DIR/removed"
           chmod 700 "$REPRO_DIR/home" "$REPRO_DIR/runtime"
           curl --fail --location --silent --show-error --output "$REPRO_DIR/$STARSHIP_ARCHIVE" \
@@ -28,8 +29,10 @@ jobs:
           "$REPRO_DIR/bin/starship" --version
 
       - name: Create 40,000-file fixture repository
+        shell: bash
         run: |
           set -euo pipefail
+          REPRO_DIR="$RUNNER_TEMP/starship-git-status-reproduction"
           export HOME="$REPRO_DIR/home"
           export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
           unset DBUS_SESSION_BUS_ADDRESS
@@ -51,8 +54,10 @@ jobs:
           printf 'porcelain: %s\n' "$(git -C "$repo" status --porcelain | tr '\n' ';')"
 
       - name: Show status with a generous command_timeout
+        shell: bash
         run: |
           set -euo pipefail
+          REPRO_DIR="$RUNNER_TEMP/starship-git-status-reproduction"
           export HOME="$REPRO_DIR/home"
           export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
           unset DBUS_SESSION_BUS_ADDRESS
@@ -65,8 +70,10 @@ jobs:
           fi
 
       - name: Run with command_timeout = 1
+        shell: bash
         run: |
           set -euo pipefail
+          REPRO_DIR="$RUNNER_TEMP/starship-git-status-reproduction"
           export HOME="$REPRO_DIR/home"
           export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
           unset DBUS_SESSION_BUS_ADDRESS
@@ -84,8 +91,10 @@ jobs:
           printf '%s\n' '--- end ---'
 
       - name: Assert timeout warning is printed
+        shell: bash
         run: |
           set -euo pipefail
+          REPRO_DIR="$RUNNER_TEMP/starship-git-status-reproduction"
           if [[ -s "$REPRO_DIR/stdout.txt" ]]; then
             printf '%s\n' 'Expected the timeout to drop the status, but stdout was not empty:' >&2
             cat "$REPRO_DIR/stdout.txt" >&2
