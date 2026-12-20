@@ -61,6 +61,7 @@ jobs:
           export HOME="$REPRO_DIR/home"
           export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
           unset DBUS_SESSION_BUS_ADDRESS
+          cd -- "$REPRO_DIR/repo"
           printf 'command_timeout = 5000\n' > "$REPRO_DIR/timeout-5000.toml"
           status=$(STARSHIP_CONFIG="$REPRO_DIR/timeout-5000.toml" "$REPRO_DIR/bin/starship" module git_status)
           printf 'command_timeout=5000 status=%s\n' "$status"
@@ -77,6 +78,7 @@ jobs:
           export HOME="$REPRO_DIR/home"
           export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
           unset DBUS_SESSION_BUS_ADDRESS
+          cd -- "$REPRO_DIR/repo"
           printf 'command_timeout = 1\n' > "$REPRO_DIR/timeout-1.toml"
           set +e
           STARSHIP_CONFIG="$REPRO_DIR/timeout-1.toml" "$REPRO_DIR/bin/starship" module git_status \
