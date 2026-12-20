@@ -1,0 +1,98 @@
+name: reproduce-git-status-timeout-warning
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    runs-on: ubuntu-latest
+    env:
+      STARSHIP_VERSION: v1.28.0
+      STARSHIP_ARCHIVE: starship-x86_64-unknown-linux-gnu.tar.gz
+      STARSHIP_SHA256: 354eb37cf2e7ccbaead900d07e7b2f20e3e981ad0b2e6ea1390572fc5cb1d136
+      REPRO_DIR: ${{ runner.temp }}/starship-git-status-reproduction
+    steps:
+      - name: Install Starship v1.28.0 and verify checksum
+        run: |
+          set -euo pipefail
+          mkdir --parents "$REPRO_DIR/bin" "$REPRO_DIR/home" "$REPRO_DIR/runtime" "$REPRO_DIR/removed"
+          chmod 700 "$REPRO_DIR/home" "$REPRO_DIR/runtime"
+          curl --fail --location --silent --show-error --output "$REPRO_DIR/$STARSHIP_ARCHIVE" \
+            "https://github.com/starship/starship/releases/download/$STARSHIP_VERSION/$STARSHIP_ARCHIVE"
+          printf '%s  %s\n' "$STARSHIP_SHA256" "$REPRO_DIR/$STARSHIP_ARCHIVE" | sha256sum --check --strict
+          tar --extract --gzip --file "$REPRO_DIR/$STARSHIP_ARCHIVE" --directory "$REPRO_DIR/bin"
+          "$REPRO_DIR/bin/starship" --version
+
+      - name: Create 40,000-file fixture repository
+        run: |
+          set -euo pipefail
+          export HOME="$REPRO_DIR/home"
+          export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
+          unset DBUS_SESSION_BUS_ADDRESS
+          repo="$REPRO_DIR/repo"
+          mkdir --parents "$repo"
+          git -C "$repo" init --quiet --initial-branch=main
+          git -C "$repo" config user.name fixture
+          git -C "$repo" config user.email fixture@example.invalid
+          for d in $(seq --format='d%03g' 1 200); do
+            mkdir "$repo/$d"
+            for f in $(seq --format='f%03g' 1 200); do
+              printf '%s\n' "$d$f" > "$repo/$d/$f"
+            done
+          done
+          (cd -- "$repo" && git add -- d*/f*)
+          (cd -- "$repo" && git commit --quiet --message fixture -- d*)
+          printf 'changed\n' >> "$repo/d200/f199"
+          (cd -- "$repo" && mv -- d200/f200 "$REPRO_DIR/removed/f200")
+          printf 'porcelain: %s\n' "$(git -C "$repo" status --porcelain | tr '\n' ';')"
+
+      - name: Show status with a generous command_timeout
+        run: |
+          set -euo pipefail
+          export HOME="$REPRO_DIR/home"
+          export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
+          unset DBUS_SESSION_BUS_ADDRESS
+          printf 'command_timeout = 5000\n' > "$REPRO_DIR/timeout-5000.toml"
+          status=$(STARSHIP_CONFIG="$REPRO_DIR/timeout-5000.toml" "$REPRO_DIR/bin/starship" module git_status)
+          printf 'command_timeout=5000 status=%s\n' "$status"
+          if [[ "$status" != *'✘'* || "$status" != *'!'* ]]; then
+            printf 'Expected status symbols with a generous timeout, got: %s\n' "$status" >&2
+            exit 1
+          fi
+
+      - name: Run with command_timeout = 1
+        run: |
+          set -euo pipefail
+          export HOME="$REPRO_DIR/home"
+          export XDG_RUNTIME_DIR="$REPRO_DIR/runtime"
+          unset DBUS_SESSION_BUS_ADDRESS
+          printf 'command_timeout = 1\n' > "$REPRO_DIR/timeout-1.toml"
+          set +e
+          STARSHIP_CONFIG="$REPRO_DIR/timeout-1.toml" "$REPRO_DIR/bin/starship" module git_status \
+            > "$REPRO_DIR/stdout.txt" 2> "$REPRO_DIR/stderr.txt"
+          exit_code=$?
+          set -e
+          printf 'exit code: %s\n' "$exit_code"
+          printf '%s\n' '--- stdout ---'
+          cat "$REPRO_DIR/stdout.txt"
+          printf '%s\n' '--- stderr ---'
+          cat "$REPRO_DIR/stderr.txt"
+          printf '%s\n' '--- end ---'
+
+      - name: Assert timeout warning is printed
+        run: |
+          set -euo pipefail
+          if [[ -s "$REPRO_DIR/stdout.txt" ]]; then
+            printf '%s\n' 'Expected the timeout to drop the status, but stdout was not empty:' >&2
+            cat "$REPRO_DIR/stdout.txt" >&2
+            exit 1
+          fi
+          if ! grep --extended-regexp --ignore-case --quiet 'WARN.*(timed out|timeout)' "$REPRO_DIR/stderr.txt"; then
+            printf 'Starship dropped the status at command_timeout = 1 and printed no timeout warning (stderr bytes: %s).\n' "$(wc --bytes < "$REPRO_DIR/stderr.txt")" >&2
+            exit 1
+          fi
+          printf '%s\n' 'Starship printed a timeout warning.'
